@@ -1,104 +1,105 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <stdint.h>
-#include <windows.h>
+#include "Graphics.h"
 #include "stack.h"
+#include <string.h>
 
-const uint8_t *cell_state = (uint8_t *)".#";
+static uint32_t buf[W * H];
+static uint8_t cells[W_logical * H_logical];
 
-uint8_t **get_newframe(const long long frame_size)
-{
-    uint8_t **grid = (uint8_t **)calloc(frame_size, sizeof(uint8_t *));
-    for (int x = 0; x < frame_size; x += 1)
-    {
-        grid[x] = ((uint8_t *)calloc(frame_size, sizeof(uint8_t)));
-    }
-    return grid;
-}
-
-void drawframe(uint8_t **grid, const long long frame_size)
-{
-    for (int x = 0; x < frame_size; x += 1)
-    {
-        for (int y = 0; y < frame_size; y += 1)
-        {
-            printf(" %c ", cell_state[grid[x][y]]);
+void bufferFiller(Stack *buffer, const uint8_t *cells) {
+  for (int32_t j = 0; j < H_logical; j += 1) {
+    for (int32_t i = 0; i < W_logical; i += 1) {
+      // Checking Moore Neighbors
+      uint8_t n_alive = 0;
+      for (int x = i - 1; x <= i + 1; x++) {
+        if (x < 0 || x >= W_logical)
+          continue;
+        for (int y = j - 1; y <= j + 1; y++) {
+          if ((x == i && y == j) || y < 0 || y >= H_logical)
+            continue;
+          n_alive += cells[y * W_logical + x];
         }
-        printf("\n");
+      }
+
+      if ((cells[j * W_logical + i] == 1 && (n_alive < 2 || n_alive > 3)) ||
+          (cells[j * W_logical + i] == 0 && n_alive == 3)) {
+        Coordinates cell = {i, j};
+        push(buffer, &cell);
+      }
+    }
+  }
+}
+
+void bufferDrainer(Stack *buffer, uint8_t *cells) {
+  Coordinates *cell = NULL;
+  while ((cell = pop(buffer))) {
+    toggle(&cells[cell->y * W_logical + cell->x]);
+  }
+}
+
+void gameOfLife(Stack *buffer, uint8_t *cells, int64_t* last_draw_tick, int64_t sim_delay, bool paused)
+{
+  int64_t current_time = fenster_time();
+  if (!paused && (current_time - *last_draw_tick >= sim_delay)) {
+    bufferFiller(buffer, cells);
+    bufferDrainer(buffer, cells);
+    *last_draw_tick = current_time;
     }
 }
 
-void flip(uint8_t *value)
-{
-    *value = *value ^ (1 << 0);
-}
+int main() {
+  Stack *buffer = calloc(1, sizeof(Stack));
+  init(buffer, sizeof(cells));
 
-void buffer_filler(const uint8_t **frame, const long long frame_size, Stack* buffer)
-{
-    for (int i = 0; i < frame_size; i++)
-    {
-        for (int j = 0; j < frame_size; j++)
-        {
-            // Checking Moore Neighbors
-            int n_alive = 0;
-            for (int x = i - 1; x <= i + 1; x++)
-            {
-                if (x < 0 || x >= frame_size)
-                    continue;
-                for (int y = j - 1; y <= j + 1; y++)
-                {
-                    if ((x == i && y == j) || y < 0 || y >= frame_size)
-                        continue;
-                    // incrementing the "1" neighbors
-                    n_alive += frame[x][y];
-                }
-            }
+  struct fenster f = {.title = "hello", .width = W, .height = H, .buf = buf};
+  vsync_now = fenster_time();
 
-            if ((frame[i][j] == 1 && (n_alive < 2 || n_alive > 3)) || (frame[i][j] == 0 && n_alive == 3))
-            {
-                Cell cell = {i, j};
-                push(buffer, &cell);
-            }
-        }
+  bool was_clicked = false;
+  bool was_p = false;
+  bool paused = true;
+  int64_t last_draw_tick = fenster_time();
+
+  
+  fenster_open(&f);
+  while (fenster_loop(&f) == 0) {
+    // refreshing
+    memset(buf, 0, sizeof(buf));
+
+    // drawing border
+    if (border) drawBorder(&f, paused);
+
+    // painting cells using mouse clicks
+    if (f.mouse && !was_clicked && paused) {
+      was_clicked = true;
+      Coordinates A = toLogical((Coordinates){f.x, f.y});
+      toggle(&cells[A.y * W_logical + A.x]);      
+    } else if (!f.mouse && was_clicked) {
+      was_clicked = false;
     }
-}
 
-void buffer_drainer(uint8_t** frame,Stack* buffer)
-{
-    Cell *cell = NULL;
-    while ((cell = pop(buffer)))
-    {
-        flip(&frame[cell->x][cell->y]);
+    // pauses simulation
+    if (f.keys['P'] && !was_p) {
+      was_p = true;
+      paused = !paused;
+    } else if (!f.keys['P'] && was_p) {
+      was_p = false;
     }
-}
+    // Game of life
+    gameOfLife(buffer, cells, &last_draw_tick, 100,paused);
 
-int main()
-{
-    const long long size = 35;
-    uint8_t **frame = get_newframe(size);
-    Stack *buffer = calloc(1, sizeof(Stack));
-    init(buffer, size * size);
-    
-    // Spawn a Glider near the top-left corner
-    int cx = 3, cy = 3;
-    flip(&frame[cx][cy + 1]);       
-    flip(&frame[cx + 1][cy + 2]);   
-    flip(&frame[cx + 2][cy]);       
-    flip(&frame[cx + 2][cy + 1]);
-    flip(&frame[cx + 2][cy + 2]);
-
-    printf("\033[2J");
-    long long tick = 0;
-    while (1)
-    {   
-        printf("\033[H");
-        printf("Tick: %lld\n", ++tick);
-        
-        buffer_filler((const uint8_t**)frame, size, buffer);
-        buffer_drainer(frame, buffer);
-        drawframe(frame, size);
-        
-        Sleep(300);
+    // clears all cells
+    if (f.keys['C'] && paused) {
+      memset(cells, 0, sizeof(cells));
     }
-    return 0;
+
+    // vsync
+    if (vsync) {
+      wait_for_vsync(&vsync_now, fenster_time());
+    }
+
+    updateFrame(&f, cells);
+
+  }
+  fenster_close(&f);
+  
+  return 0;
 }

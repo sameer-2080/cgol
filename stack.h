@@ -1,16 +1,17 @@
 #ifndef STACK_H
 #define STACK_H
 #include <stdint.h>
-#include "cell.h"
-
+#include "Coordinates.h"
+#include "Constants.h"
 typedef struct{
-    Cell* cell_arr;
-    long long cap;
-    long long top;
+    Coordinates* cell_arr;
+    int64_t size;
+    int64_t cap;
+    int32_t top;
 }Stack;
 
-void init(Stack* s, long long capacity);
-void push(Stack* s, Cell* cell);
-Cell* pop(Stack* s);
+void init(Stack* s, int64_t capacity);
+void push(Stack* s, Coordinates* cell);
+Coordinates* pop(Stack* s);
 
 #endif
